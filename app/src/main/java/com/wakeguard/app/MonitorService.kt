@@ -50,7 +50,8 @@ class MonitorService : LifecycleService() {
 
     private lateinit var executor: ExecutorService
     private lateinit var alarm: AlarmPlayer
-    private val engine = DrowsinessEngine()
+    @Volatile private var engine = DrowsinessEngine()
+    private var started = false
     private var landmarker: FaceLandmarker? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var frameW = 480
@@ -66,15 +67,20 @@ class MonitorService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_RECALIBRATE -> {
+                if (started) engine = DrowsinessEngine(Settings.engineConfig(this)) else stopSelf()
+                return START_NOT_STICKY
+            }
         }
+        if (started) return START_NOT_STICKY
         startInForeground()
         acquireWakeLock()
-        engine.reset()
+        engine = DrowsinessEngine(Settings.engineConfig(this))
         setupLandmarker()
         startCamera()
+        started = true
         return START_NOT_STICKY // never auto-restart: camera start must come from a visible UI
     }
 
@@ -136,8 +142,10 @@ class MonitorService : LifecycleService() {
 
     private fun onResult(result: FaceLandmarkerResult, @Suppress("UNUSED_PARAMETER") input: MPImage) {
         val face = result.faceLandmarks().firstOrNull()
-        val blink = LandmarkMath.blinkScore(result.faceBlendshapes())
-        val metrics = face?.let { LandmarkMath.compute(it, frameW, frameH, blink) }
+        val shapes = result.faceBlendshapes()
+        val blink = LandmarkMath.blinkScore(shapes)
+        val jaw = LandmarkMath.jawOpenScore(shapes)
+        val metrics = face?.let { LandmarkMath.compute(it, frameW, frameH, blink, jaw) }
         publish(engine.onFrame(result.timestampMs(), metrics))
     }
 
@@ -231,7 +239,7 @@ class MonitorService : LifecycleService() {
         lastLuma = luma
         if (luma >= DARK_LUMA) return
 
-        val gamma = (ln(TARGET_LUMA / 255.0) / ln(maxOf(luma, 8) / 255.0)).coerceIn(0.35, 1.0)
+        val gamma = (ln(TARGET_LUMA / 255.0) / ln(maxOf(luma, 8) / 255.0)).coerceIn(0.5, 1.0)
         val lut = IntArray(256) { (255.0 * (it / 255.0).pow(gamma)).toInt().coerceIn(0, 255) }
         for (k in px.indices) {
             val p = px[k]
@@ -255,12 +263,13 @@ class MonitorService : LifecycleService() {
 
     companion object {
         const val ACTION_STOP = "com.wakeguard.app.STOP"
+        const val ACTION_RECALIBRATE = "com.wakeguard.app.RECALIBRATE"
         private const val CHANNEL_ID = "wakeguard_monitor"
         private const val NOTIF_ID = 1001
         private const val MODEL_ASSET = "face_landmarker.task"
         private const val FRAME_INTERVAL_MS = 100L
-        private const val DARK_LUMA = 100        // below this, brighten frames
-        private const val TARGET_LUMA = 110.0
+        private const val DARK_LUMA = 80         // below this, brighten frames
+        private const val TARGET_LUMA = 100.0
         private const val VERY_DARK_LUMA = 25
 
         fun start(ctx: Context) =
@@ -268,5 +277,8 @@ class MonitorService : LifecycleService() {
 
         fun stop(ctx: Context) =
             ctx.startService(Intent(ctx, MonitorService::class.java).setAction(ACTION_STOP))
+
+        fun recalibrate(ctx: Context) =
+            ctx.startService(Intent(ctx, MonitorService::class.java).setAction(ACTION_RECALIBRATE))
     }
 }

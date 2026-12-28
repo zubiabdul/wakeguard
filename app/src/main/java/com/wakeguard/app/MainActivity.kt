@@ -23,6 +23,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var messageText: TextView
     private lateinit var metricsText: TextView
     private lateinit var toggle: MaterialButton
+    private lateinit var recal: MaterialButton
+    private lateinit var sens: MaterialButton
 
     private val permissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -39,25 +41,47 @@ class MainActivity : AppCompatActivity() {
         messageText = findViewById(R.id.messageText)
         metricsText = findViewById(R.id.metricsText)
         toggle = findViewById(R.id.toggleButton)
+        recal = findViewById(R.id.recalButton)
+        sens = findViewById(R.id.sensButton)
+
+        updateSensLabel()
 
         toggle.setOnClickListener {
             if (MonitorBus.state.value.running) MonitorService.stop(this) else startWithPermissions()
+        }
+        recal.setOnClickListener {
+            if (MonitorBus.state.value.running) MonitorService.recalibrate(this)
+        }
+        sens.setOnClickListener {
+            Settings.set(this, (Settings.get(this) + 1) % Settings.LABELS.size)
+            updateSensLabel()
+            // Re-run calibration so the new sensitivity takes effect immediately.
+            if (MonitorBus.state.value.running) MonitorService.recalibrate(this)
         }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 MonitorBus.state.collect { s ->
-                    levelText.text = if (!s.running) "IDLE" else s.level.name
-                    levelText.setTextColor(colorFor(s.level, s.running))
+                    levelText.text = when {
+                        !s.running -> "IDLE"
+                        s.calibrating -> "CALIBRATING"
+                        else -> s.level.name
+                    }
+                    levelText.setTextColor(colorFor(s.level, s.running, s.calibrating))
                     messageText.text = s.message
                     metricsText.text = if (s.running) String.format(
-                        "EAR %.2f   PERCLOS %.0f%%\nclosed %d ms   yawns %d   light %d",
-                        s.ear, s.perclos * 100, s.closedMs, s.yawns, s.luma
+                        "EAR %.2f  (closed below %.2f)\nPERCLOS %.0f%%   closed %d ms\nmouth %.2f  jaw %.2f   yawns %d\nlight %d",
+                        s.ear, s.closedBelow, s.perclos * 100, s.closedMs, s.mar, s.jaw, s.yawns, s.luma
                     ) else ""
                     toggle.setText(if (s.running) R.string.stop else R.string.start)
+                    recal.isEnabled = s.running
                 }
             }
         }
+    }
+
+    private fun updateSensLabel() {
+        sens.text = "Sensitivity: ${Settings.LABELS[Settings.get(this)]}"
     }
 
     private fun startWithPermissions() {
@@ -69,8 +93,9 @@ class MainActivity : AppCompatActivity() {
         if (needed.isEmpty()) MonitorService.start(this) else permissions.launch(needed.toTypedArray())
     }
 
-    private fun colorFor(l: AlertLevel, running: Boolean) = when {
+    private fun colorFor(l: AlertLevel, running: Boolean, calibrating: Boolean) = when {
         !running -> Color.GRAY
+        calibrating -> Color.parseColor("#58A6FF")
         l == AlertLevel.NONE -> Color.parseColor("#3FB950")
         l == AlertLevel.WARNING -> Color.parseColor("#D29922")
         l == AlertLevel.ALARM -> Color.parseColor("#F0883E")

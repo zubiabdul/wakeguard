@@ -11,7 +11,7 @@ object LandmarkMath {
     private val LEFT_EYE = intArrayOf(33, 160, 158, 133, 153, 144)
     private val RIGHT_EYE = intArrayOf(362, 385, 387, 263, 373, 380)
 
-    fun compute(lm: List<NormalizedLandmark>, w: Int, h: Int, blink: Float = -1f): FaceMetrics {
+    fun compute(lm: List<NormalizedLandmark>, w: Int, h: Int, blink: Float = -1f, jaw: Float = -1f): FaceMetrics {
         fun d(a: Int, b: Int) = hypot(
             (lm[a].x() - lm[b].x()) * w, (lm[a].y() - lm[b].y()) * h
         )
@@ -23,7 +23,13 @@ object LandmarkMath {
         // Pitch proxy: where the nose tip (1) sits between forehead (10) and chin (152).
         val fy = lm[10].y(); val cy = lm[152].y(); val ny = lm[1].y()
         val pitch = (ny - fy) / (cy - fy)
-        return FaceMetrics(ear, mar, pitch, blink)
+        return FaceMetrics(ear, mar, pitch, blink, jaw)
+    }
+
+    /** The jawOpen blendshape score (0 closed .. 1 wide open), or -1 if unavailable. */
+    fun jawOpenScore(shapes: Optional<List<List<Category>>>): Float {
+        val list = shapes.orElse(null)?.firstOrNull() ?: return -1f
+        return list.firstOrNull { it.categoryName() == "jawOpen" }?.score() ?: -1f
     }
 
     /** Average of the eyeBlinkLeft/Right blendshape scores, or -1 if unavailable. */
