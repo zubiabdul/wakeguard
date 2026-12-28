@@ -33,7 +33,6 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
-import com.wakeguard.app.engine.AlertLevel
 import com.wakeguard.app.engine.DrowsinessEngine
 import com.wakeguard.app.engine.DrowsinessState
 import com.wakeguard.app.engine.LandmarkMath
@@ -172,8 +171,8 @@ class MonitorService : LifecycleService() {
                 CameraSelector.DEFAULT_FRONT_CAMERA.filter(provider.availableCameraInfos).firstOrNull()
                     ?.let { Camera2CameraInfo.from(it).getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) }
                     ?.filter { it.lower in 7..15 }
-                    ?.minWithOrNull(compareBy({ it.lower }, { -it.upper }))
-            } catch (_: Exception) { null }
+                    ?.minWithOrNull(compareBy<Range<Int>>({ it.lower }, { -it.upper }))
+            } catch (e: Exception) { null }
 
             val builder = ImageAnalysis.Builder()
                 .setResolutionSelector(
