@@ -2,14 +2,15 @@
 
 ## Original inspiration
 
-WakeGuard is based on the idea shared in this LinkedIn post:
+WakeGuard is based on the idea and the original web app created by **Mohammed Fahad**, shared in this LinkedIn post:
 
 - **Post:** <https://lnkd.in/p/dG8Yp-sM>
-- **Original author:** _[Author name](paste-their-LinkedIn-profile-URL-here)_
-- **Posted:** _[date]_
-- **What the post was about (in your own words):** _[1-2 sentences]_
+- **Original author:** [Mohammed Fahad](paste-his-LinkedIn-profile-URL-here), Manager at Accenture
+- **Posted:** late December 2026 (shown as "1d" when viewed on 29 Dec 2026)
+- **Original web app:** <https://lnkd.in/g7W7MY6U>
+- **Summary:** The author describes building a free, AI-assisted app that uses a smartphone camera to watch the driver's face and eyes for signs of drowsiness (prolonged eye closure, microsleep, frequent blinking, head nodding) and sounds a loud buzzer to prompt the driver to stop and rest. He invites developers and road-safety professionals to try it, give feedback and contribute ideas, and he notes that it is an early initiative, not a certified safety system.
 
-Thank you to the original author for the idea and the inspiration. All credit for the original concept goes to them.
+Thank you to Mohammed Fahad for the idea and the inspiration. All credit for the original concept goes to him.
 
 ## What this project adds
 
