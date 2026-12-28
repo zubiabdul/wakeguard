@@ -51,8 +51,8 @@ class MainActivity : AppCompatActivity() {
                     levelText.setTextColor(colorFor(s.level, s.running))
                     messageText.text = s.message
                     metricsText.text = if (s.running) String.format(
-                        "EAR %.2f   PERCLOS %.0f%%\nclosed %d ms   yawns %d",
-                        s.ear, s.perclos * 100, s.closedMs, s.yawns
+                        "EAR %.2f   PERCLOS %.0f%%\nclosed %d ms   yawns %d   light %d",
+                        s.ear, s.perclos * 100, s.closedMs, s.yawns, s.luma
                     ) else ""
                     toggle.setText(if (s.running) R.string.stop else R.string.start)
                 }

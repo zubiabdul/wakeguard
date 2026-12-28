@@ -25,4 +25,32 @@ class DrowsinessEngineTest {
         while (t < 6_000 + 3_000) { t += 100; s = e.onFrame(t, closed) }
         assertEquals(AlertLevel.CRITICAL, s.level)
     }
+
+    @Test fun perclosWarningClearsOnceEyesStayOpen() {
+        val e = calibrated(); var t = 6_000L; var s = e.onFrame(t, open)
+        // 30 s of slow blinking: 0.7 s closed / 0.7 s open -> PERCLOS ~50 %
+        repeat(21) {
+            repeat(7) { t += 100; s = e.onFrame(t, closed) }
+            repeat(7) { t += 100; s = e.onFrame(t, open) }
+        }
+        assertEquals(AlertLevel.WARNING, s.level)
+        repeat(30) { t += 100; s = e.onFrame(t, open) }     // 3 s eyes wide open
+        assertEquals(AlertLevel.NONE, s.level)
+    }
+
+    @Test fun changedPostureIsNotAPermanentNod() {
+        val e = calibrated(); var t = 6_000L
+        val shifted = open.copy(pitch = 0.8f)
+        var s = e.onFrame(t, shifted)
+        repeat(55) { t += 100; s = e.onFrame(t, shifted) }  // 5.5 s in the new posture
+        assertEquals(AlertLevel.NONE, s.level)
+    }
+
+    @Test fun blendshapeBlinkCountsAsClosedEvenIfEarLooksOpen() {
+        val e = calibrated(); var t = 6_000L
+        val dimClosed = FaceMetrics(ear = 0.30f, mar = 0.1f, pitch = 0.5f, blink = 0.9f)
+        var s = e.onFrame(t, dimClosed)
+        repeat(20) { t += 100; s = e.onFrame(t, dimClosed) }
+        assertEquals(AlertLevel.ALARM, s.level)
+    }
 }

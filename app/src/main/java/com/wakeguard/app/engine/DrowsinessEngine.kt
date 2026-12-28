@@ -4,8 +4,11 @@ import kotlin.math.abs
 
 enum class AlertLevel { NONE, WARNING, ALARM, CRITICAL }
 
-/** Per-frame measurements extracted from face landmarks. */
-data class FaceMetrics(val ear: Float, val mar: Float, val pitch: Float)
+/**
+ * Per-frame measurements extracted from face landmarks.
+ * [blink] is the model's eye-blink score (0 open .. 1 closed), or -1 when unavailable.
+ */
+data class FaceMetrics(val ear: Float, val mar: Float, val pitch: Float, val blink: Float = -1f)
 
 /** Snapshot published to the UI and the alarm player. */
 data class DrowsinessState(
@@ -18,6 +21,7 @@ data class DrowsinessState(
     val yawns: Int = 0,
     val level: AlertLevel = AlertLevel.NONE,
     val message: String = "Not running",
+    val luma: Int = 0,
 )
 
 /**
@@ -30,27 +34,36 @@ class DrowsinessEngine(private val cfg: Config = Config()) {
     data class Config(
         val calibrationMs: Long = 5_000,
         val closedRatio: Float = 0.70f,      // eye "closed" when EAR < baseline * ratio
+        val blinkClosed: Float = 0.70f,      // ...or when the blendshape blink score >= this
+        val baselineUp: Float = 0.02f,       // adaptive open-eye baseline (rises fast...)
+        val baselineDown: Float = 0.002f,    // ...falls slowly so a drooping eye can't drag it down
         val warnMs: Long = 800,              // closure longer than a blink
         val alarmMs: Long = 1_500,
         val criticalMs: Long = 2_500,        // microsleep
         val perclosWindowMs: Long = 60_000,
-        val perclosWarn: Float = 0.15f,
+        val perclosMinDataMs: Long = 20_000,
+        val perclosWarn: Float = 0.20f,
+        val perclosClearMs: Long = 2_000,    // PERCLOS warning clears once eyes stay open this long
         val yawnMar: Float = 0.60f,
         val yawnMinMs: Long = 1_200,
         val nodDelta: Float = 0.12f,         // |pitch - baselinePitch|
         val nodMs: Long = 1_000,
+        val nodMaxMs: Long = 4_000,          // a deviation lasting longer is a new posture, not a nod
+        val pitchAdapt: Float = 0.005f,
         val noFaceMs: Long = 3_000,
     )
 
     private val calibEar = ArrayList<Float>()
     private val calibPitch = ArrayList<Float>()
     private var calibStart = -1L
+    private var baseEar = 0f
     private var closedThreshold = 0f
     private var basePitch = 0f
     private var calibrated = false
 
     private val window = ArrayDeque<Pair<Long, Boolean>>()
     private var closedSince = -1L
+    private var lastClosedTs = 0L
     private var yawnSince = -1L
     private var yawnCounted = false
     private var nodSince = -1L
@@ -59,7 +72,7 @@ class DrowsinessEngine(private val cfg: Config = Config()) {
 
     fun reset() {
         calibEar.clear(); calibPitch.clear(); calibStart = -1L; calibrated = false
-        window.clear(); closedSince = -1L; yawnSince = -1L; yawnCounted = false
+        window.clear(); closedSince = -1L; lastClosedTs = 0L; yawnSince = -1L; yawnCounted = false
         nodSince = -1L; noFaceSince = -1L; yawns = 0
     }
 
@@ -69,15 +82,22 @@ class DrowsinessEngine(private val cfg: Config = Config()) {
 
         if (!calibrated) return calibrate(ts, m)
 
-        // --- eye closure duration (blinks are < ~400 ms, so they never reach warnMs) ---
-        val closed = m.ear < closedThreshold
-        if (closed) { if (closedSince < 0) closedSince = ts } else closedSince = -1L
+        // --- eye closure: geometry (EAR) OR the model's blink score (more robust in poor light) ---
+        val closed = m.ear < closedThreshold || (m.blink >= 0f && m.blink >= cfg.blinkClosed)
+        if (closed) {
+            if (closedSince < 0) closedSince = ts
+            lastClosedTs = ts
+        } else {
+            closedSince = -1L
+            adaptBaseline(m.ear)
+        }
         val closedMs = if (closedSince >= 0) ts - closedSince else 0L
+        val openMs = if (closed) 0L else ts - lastClosedTs
 
         // --- PERCLOS over a rolling window ---
         window.addLast(ts to closed)
         while (window.isNotEmpty() && ts - window.first().first > cfg.perclosWindowMs) window.removeFirst()
-        val hasEnoughData = window.size > 1 && ts - window.first().first >= 10_000
+        val hasEnoughData = window.size > 1 && ts - window.first().first >= cfg.perclosMinDataMs
         val perclos = if (hasEnoughData) window.count { it.second }.toFloat() / window.size else 0f
 
         // --- yawn ---
@@ -86,10 +106,18 @@ class DrowsinessEngine(private val cfg: Config = Config()) {
             if (!yawnCounted && ts - yawnSince >= cfg.yawnMinMs) { yawns++; yawnCounted = true }
         } else { yawnSince = -1L; yawnCounted = false }
 
-        // --- head nod ---
+        // --- head nod (relative to an adaptive baseline) ---
         val nodding = abs(m.pitch - basePitch) > cfg.nodDelta
-        if (nodding) { if (nodSince < 0) nodSince = ts } else nodSince = -1L
-        val nodMs = if (nodSince >= 0) ts - nodSince else 0L
+        if (nodding) {
+            if (nodSince < 0) nodSince = ts
+        } else {
+            nodSince = -1L
+            basePitch += cfg.pitchAdapt * (m.pitch - basePitch)
+        }
+        var nodMs = if (nodSince >= 0) ts - nodSince else 0L
+        if (nodMs > cfg.nodMaxMs) {          // driver simply changed posture: accept it
+            basePitch = m.pitch; nodSince = -1L; nodMs = 0L
+        }
 
         // --- decide level (highest wins) ---
         var level = AlertLevel.NONE
@@ -99,7 +127,8 @@ class DrowsinessEngine(private val cfg: Config = Config()) {
         if (closedMs >= cfg.criticalMs) raise(AlertLevel.CRITICAL, "Microsleep! Eyes closed")
         else if (closedMs >= cfg.alarmMs) raise(AlertLevel.ALARM, "Eyes closed – wake up")
         else if (closedMs >= cfg.warnMs) raise(AlertLevel.WARNING, "Eyes closing")
-        if (perclos >= cfg.perclosWarn) raise(AlertLevel.WARNING, "Fatigue detected (PERCLOS)")
+        // PERCLOS only alerts while closures are recent: eyes open for 2 s -> back to normal.
+        if (perclos >= cfg.perclosWarn && openMs < cfg.perclosClearMs) raise(AlertLevel.WARNING, "Fatigue detected (PERCLOS)")
         if (nodMs >= cfg.nodMs) raise(AlertLevel.WARNING, "Head nodding")
         if (yawnSince >= 0 && ts - yawnSince >= cfg.yawnMinMs) raise(AlertLevel.WARNING, "Yawning")
 
@@ -109,13 +138,20 @@ class DrowsinessEngine(private val cfg: Config = Config()) {
         )
     }
 
+    private fun adaptBaseline(ear: Float) {
+        val a = if (ear > baseEar) cfg.baselineUp else cfg.baselineDown
+        baseEar = (baseEar + a * (ear - baseEar)).coerceIn(0.12f, 0.50f)
+        closedThreshold = baseEar * cfg.closedRatio
+    }
+
     private fun calibrate(ts: Long, m: FaceMetrics): DrowsinessState {
         if (calibStart < 0) calibStart = ts
         calibEar += m.ear; calibPitch += m.pitch
         if (ts - calibStart >= cfg.calibrationMs) {
-            val baseEar = calibEar.sorted()[calibEar.size / 2]   // median resists blinks
+            baseEar = calibEar.sorted()[calibEar.size / 2]       // median resists blinks
             basePitch = calibPitch.sorted()[calibPitch.size / 2]
             closedThreshold = baseEar * cfg.closedRatio
+            lastClosedTs = ts
             calibrated = true
         }
         return DrowsinessState(
