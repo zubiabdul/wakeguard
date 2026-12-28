@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">WakeGuard</string>
+    <string name="start">Start monitoring</string>
+    <string name="stop">Stop monitoring</string>
+    <string name="notif_title">WakeGuard is monitoring</string>
+    <string name="notif_text">Driver drowsiness detection is running</string>
+</resources>
